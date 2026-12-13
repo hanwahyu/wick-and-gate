@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Wick &amp; Gate — carry the last light through 5 fogged labyrinths</title>
+<title>Wick &amp; Gate — carry the last light through 8 fogged labyrinths</title>
 <style>
   :root{
     --ink:#f3e7c8; --dim:#a9b4dc; --gold:#f2b544; --gold2:#ffd66e;
@@ -84,20 +84,21 @@
   .overlay{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;
     background:rgba(5,7,17,.58);padding:18px}
   .overlay.hidden{display:none}
-  .poster{width:min(1060px,97vw);max-height:96vh;overflow-y:auto;border-radius:18px;padding:26px 34px 24px;
+  .poster{width:min(1060px,97vw);max-height:97vh;overflow-y:auto;scrollbar-width:none;border-radius:18px;padding:18px 34px 16px;
     background:linear-gradient(165deg,#1b2247 0%,#141a38 55%,#241a3d 100%);
     border:1px solid var(--gold);box-shadow:0 24px 80px rgba(0,0,0,.65);text-align:center}
   .poster .eyebrow{font:700 11px system-ui;letter-spacing:4px;color:var(--teal)}
-  .poster h1{margin:2px 0 0;font:700 64px Georgia,serif;letter-spacing:7px;color:var(--gold);
+  .poster::-webkit-scrollbar{display:none}
+  .poster h1{margin:2px 0 0;font:700 54px Georgia,serif;letter-spacing:7px;color:var(--gold);
     text-shadow:0 0 34px rgba(242,181,68,.45)}
-  .poster .tag{color:#cfd7f5;font-size:16.5px;margin:4px auto 12px;max-width:760px;line-height:1.5}
+  .poster .tag{color:#cfd7f5;font-size:15.5px;margin:4px auto 9px;max-width:760px;line-height:1.5}
   .counts{display:flex;justify-content:center;gap:0;flex-wrap:wrap;border-top:1px solid var(--line);
-    border-bottom:1px solid var(--line);padding:9px 0;margin:0 auto 14px;max-width:920px}
+    border-bottom:1px solid var(--line);padding:7px 0;margin:0 auto 11px;max-width:920px}
   .counts div{padding:0 17px;border-right:1px solid rgba(169,180,220,.25)}
   .counts div:last-child{border-right:none}
   .counts b{display:block;font:700 25px Georgia,serif;color:#fff3c4}
   .counts span{font:600 10px system-ui;letter-spacing:1.8px;color:var(--dim)}
-  .cols{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;text-align:left;margin-bottom:14px}
+  .cols{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;text-align:left;margin-bottom:10px}
   .box{background:rgba(9,12,28,.55);border:1px solid rgba(169,180,220,.22);border-radius:12px;padding:12px 15px}
   .box h4{margin:0 0 7px;font:700 11px system-ui;letter-spacing:2.4px;color:var(--gold)}
   .box p,.box li{font-size:13px;line-height:1.55;color:#dde3f8}
@@ -106,12 +107,13 @@
   .pickrow{display:flex;gap:9px;justify-content:center;flex-wrap:wrap;margin:8px 0}
   .pickrow button{padding:9px 15px}
   .pickrow button.on{background:var(--gold);color:#1d1403}
-  .floorpick{display:grid;grid-template-columns:repeat(5,1fr);gap:9px;margin:10px 0 4px}
-  .floorpick button{padding:10px 6px;line-height:1.4}
+  .floorpick{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;margin:10px 0 4px}
+  .ladder .chap{font:700 10px system-ui;letter-spacing:2px;color:var(--teal);margin:5px 0 1px}
+  .floorpick button{padding:7px 6px;line-height:1.35}
   .floorpick b{display:block;font:700 15px Georgia,serif}
   .floorpick small{color:inherit;opacity:.75;font-size:11px}
   .floorpick button.on{background:var(--gold);color:#1d1403}
-  .bestline{color:var(--dim);font-size:13px;margin-top:10px}
+  .bestline{color:var(--dim);font-size:13px;margin-top:8px}
   .bestline b{color:var(--gold2)}
   .card{width:min(620px,95vw);max-height:94vh;overflow-y:auto;background:#151b39;border:1px solid var(--gold);
     border-radius:16px;padding:26px 32px;text-align:center;box-shadow:0 20px 70px rgba(0,0,0,.6)}
@@ -130,7 +132,7 @@
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="Wick and Gate: walk the fogged labyrinth, gather three embers, unseal the Sun Gate and escape"></canvas>
+<canvas id="game" aria-label="Wick and Gate: walk the fogged labyrinth, gather three embers, find brass keys, dodge wardens and thorns, unseal the Sun Gate and escape"></canvas>
 <p id="status" role="status" aria-live="polite"></p>
 
 <header id="hud">
@@ -139,7 +141,7 @@
   <span class="stat">TIME <b id="hud-time">0:00.0</b></span>
   <span class="stat">STEPS <b id="hud-steps">0 / par 0</b></span>
   <span class="stat" id="hud-embers">Embers ○ ○ ○</span>
-  <span class="stat" id="hud-stars">★ 0/15</span>
+  <span class="stat" id="hud-stars">★ 0/24</span>
   <span class="spacer"></span>
   <button id="btn-hint" type="button" title="Spark hint: light the way to the next ember (F)">✦ Spark</button>
   <button id="btn-restart" type="button" title="Restart this floor (R)">↻ Restart</button>
@@ -160,6 +162,9 @@
   <div class="kv"><span>Steps vs par</span><b id="p-steps">0 / 0</b></div>
   <div class="bar" id="par-bar"><i style="width:0%"></i></div>
   <div class="kv"><span>Explored</span><b id="p-explored">0%</b></div>
+  <div class="kv"><span>Brass keys</span><b id="p-keys">—</b></div>
+  <div class="kv"><span>Thorn snares</span><b id="p-snares">0</b></div>
+  <div class="kv"><span>Caught by wardens</span><b id="p-caught">0</b></div>
   <div class="kv"><span>Wall bumps</span><b id="p-bumps">0</b></div>
   <div class="kv"><span>Backtracks</span><b id="p-back">0</b></div>
   <div class="kv"><span>Best here</span><b id="p-best">—</b></div>
@@ -169,11 +174,11 @@
     <button id="tool-spark" type="button">✦ Spark hint ×3</button>
     <button id="tool-chalk" type="button">Chalk mark (C)</button>
   </div>
-  <p class="mapnote">A spark shows the true path for a breath but burns one of few charges. Chalk marks a dead end so you never pay for it twice. Moon wells (floor 3+) swap you across the maze.</p>
+  <p class="mapnote">A spark shows the true path for a breath but burns one of few charges. Chalk marks a dead end so you never pay for it twice. Moon wells swap you across the maze. Brass keys open locked hedge-gates; thorn traps snare (+2 steps, dim wick); hedge wardens drag you back to the doorstep (+5s) if they catch you — wardens carry their own keys, so a locked gate is no shelter.</p>
 
-  <h3>THE FIVE LABYRINTHS</h3>
+  <h3>THE EIGHT LABYRINTHS</h3>
   <div class="ladder" id="ladder"></div>
-  <div class="kv" style="margin-top:6px"><span>Total stars</span><b id="p-total-stars">★ 0 / 15</b></div>
+  <div class="kv" style="margin-top:6px"><span>Total stars</span><b id="p-total-stars">★ 0 / 24</b></div>
   <div class="kv"><span>Endless best</span><b id="p-endless-best">—</b></div>
 
   <h3>FEATS <span id="feat-count"></span></h3>
@@ -194,27 +199,29 @@
 <!-- Poster title screen: content counts, goal, tools, floors, feats. -->
 <div class="overlay" id="overlay-title">
   <div class="poster">
-    <div class="eyebrow">A FOGGED LABYRINTH IN FIVE FLOORS · THEN THE LONG NIGHT</div>
+    <div class="eyebrow">A FOGGED LABYRINTH IN TWO CHAPTERS · EIGHT FLOORS · THEN THE LONG NIGHT</div>
     <h1>WICK &amp; GATE</h1>
     <p class="tag">You carry the last lit wick through hedge-dark mazes. Gather <b>3 embers</b> on every
-      floor to unseal the <b>Sun Gate</b>, beat the par, ink the map — then descend into Endless Night.</p>
+      floor to unseal the <b>Sun Gate</b> — find <b>brass keys</b> for locked gates, dodge <b>thorn traps</b>
+      and patrolling <b>hedge wardens</b>, beat the par, ink the map — then descend into Endless Night.</p>
     <div class="counts">
-      <div><b>5</b><span>LABYRINTHS</span></div>
-      <div><b>15</b><span>EMBERS</span></div>
-      <div><b>15</b><span>STARS</span></div>
-      <div><b>12</b><span>FEATS</span></div>
-      <div><b>3</b><span>TOOLS</span></div>
-      <div><b>∞</b><span>ENDLESS NIGHT</span></div>
+      <div><b>8</b><span>LABYRINTHS</span></div>
+      <div><b>24</b><span>EMBERS</span></div>
+      <div><b>9</b><span>BRASS KEYS</span></div>
+      <div><b>24</b><span>STARS</span></div>
+      <div><b>20</b><span>FEATS</span></div>
+      <div><b>∞</b><span>ENDLESS + DAILY</span></div>
     </div>
     <div class="cols">
       <div class="box"><h4>GOAL · WIN · LOSE</h4>
         <p><b>Goal:</b> collect all 3 embers, unseal the Sun Gate, step through it.</p>
-        <p><b>Win:</b> clear 5 floors, earn up to 15 stars, unlock Endless Night.</p>
-        <p class="dim"><b>Lose:</b> no death — a wrong turn costs steps, time and stars. Par is the enemy.</p></div>
+        <p><b>Win:</b> clear 8 floors in 2 chapters, earn up to 24 stars, unlock Endless Night.</p>
+        <p class="dim"><b>Lose:</b> no death — thorns snare, wardens drag you back, wrong turns cost stars. Par is the enemy.</p></div>
       <div class="box"><h4>HOW TO PLAY</h4>
         <ul>
           <li><kbd>WASD</kbd>/arrows or click a corridor to walk</li>
           <li>The map inks only where you have explored</li>
+          <li>Brass keys open locked gates; thorns snare; wardens patrol</li>
           <li>Timer + steps vs par decide 1–3 stars a floor</li>
           <li><kbd>F</kbd> spark hint · <kbd>C</kbd> chalk · moon wells teleport</li>
         </ul></div>
@@ -226,6 +233,7 @@
     <div class="floorpick" id="floorpick"></div>
     <div class="row">
       <button class="primary" id="btn-start" type="button">Light the wick →</button>
+      <button id="btn-daily" type="button">☀ Daily Night</button>
       <button id="btn-endless" type="button">☾ Endless Night</button>
     </div>
     <p class="bestline" id="title-bestline"></p>
@@ -241,7 +249,7 @@
       <div><b id="win-time">0:00.0</b><span>TIME</span></div>
       <div><b id="win-steps">0</b><span>STEPS / PAR</span></div>
       <div><b id="win-explored">0%</b><span>MAP INKED</span></div>
-      <div><b id="win-total">★ 0/15</b><span>TOTAL STARS</span></div>
+      <div><b id="win-total">★ 0/24</b><span>TOTAL STARS</span></div>
     </div>
     <div id="win-feats"></div>
     <p class="tag" id="win-best"></p>
@@ -260,12 +268,18 @@
       Walk with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or the arrow keys (hold to keep walking),
       or click any corridor you can reach and the wick-bearer walks there. Right-click chalks a cell.<br><br>
       Each floor hides <b>3 embers</b> (amber diamonds). The <b>Sun Gate</b> (gold ring) stays sealed
-      until all three are gathered; step through the open gate to clear the floor. Floors grow from
-      9×9 to 25×25 and gain loops, moon wells and thinner light.<br><br>
-      Your run is <b>timed and counted</b>: steps against par earn 1–3 stars (15 in all). The
-      <b>minimap fills only as you explore</b>. Tools: <kbd>F</kbd> spark hint (few charges),
-      <kbd>C</kbd> chalk marks, moon wells that swap you across the maze. Clear floor 5 to unlock
-      <b>Endless Night</b> — procedural floors that keep growing. Best times, stars and 12 feats are saved.
+      until all three are gathered; step through the open gate to clear the floor. Eight floors in two
+      chapters grow from 9×9 to 29×29 and gain loops, moon wells and thinner light.<br><br>
+      From floor 2, <b>thorn traps</b> snare you (+2 steps, wick dimmed). From floor 3, <b>locked
+      hedge-gates</b> bar the way — find the <b>brass key</b> hidden on your side. From floor 4,
+      <b>hedge wardens</b> walk their rounds; if one touches you, you are dragged back to the
+      doorstep (+5 seconds, embers and keys kept). Wardens carry their own keys — a locked gate is
+      no shelter. The pale ring around a warden is its reach; it flares rose when it scents you.<br><br>
+      Your run is <b>timed and counted</b>: steps against par earn 1–3 stars (24 in all). The
+      <b>minimap fills only as you explore</b>. Tools: <kbd>F</kbd> spark hint (few charges, routes
+      by way of keys), <kbd>C</kbd> chalk marks, moon wells that swap you across the maze. The
+      <b>Daily Night</b> is one seeded maze for everyone, fresh each day. Clear floor 8 to unlock
+      <b>Endless Night</b> — procedural floors that keep growing. Best times, stars and 20 feats are saved.
     </p>
     <div class="row"><button class="primary" id="btn-help-close" type="button">Back to the maze</button></div>
   </div>

@@ -4,9 +4,9 @@
 [![rank](https://make.fun/badge/best-maze-game-20261212-1200/hanwahyu/wick-and-gate/rank.svg)](https://make.fun/bounty/best-maze-game-20261212-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
 [![reward](https://make.fun/badge/best-maze-game-20261212-1200/hanwahyu/wick-and-gate/reward.svg)](https://make.fun/bounty/best-maze-game-20261212-1200?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
 
-**WICK & GATE: carry the last light through 5 fogged labyrinths — gather 3 embers a floor to unseal the Sun Gate, beat par, fill the minimap, earn 15 stars, 12 feats, then endless night.**
+**WICK & GATE: carry the last light through 8 fogged labyrinths — 3 embers unseal the Sun Gate; brass keys, thorns, patrolling wardens, beat par, ink the map, 24 stars, 20 feats, daily + endless night**
 
-An original maze game. You carry the last lit wick through five hedge-dark labyrinths (9×9 up to 25×25). On every floor, gather **3 embers** to unseal the golden **Sun Gate** and step through it. Every run is **timed and counted**: steps against par earn 1–3 stars a floor, 15 in all. The **minimap inks only where you have explored**, so the map fills as you go — and the blank is where the embers hide.
+An original maze game. You carry the last lit wick through eight hedge-dark labyrinths in two chapters (9×9 up to 29×29). On every floor, gather **3 embers** to unseal the golden **Sun Gate** and step through it — but from floor 2 **thorn traps** snare you, from floor 3 **locked hedge-gates** bar the way until you find their **brass keys**, and from floor 4 **hedge wardens** walk their rounds and drag you back to the doorstep if they catch you. Every run is **timed and counted**: steps against par earn 1–3 stars a floor, 24 in all. The **minimap inks only where you have explored**, so the map fills as you go — and the blank is where the embers hide.
 
 ## Play it
 
@@ -23,20 +23,21 @@ No network request, no build step — the game is plain static files, and progre
 
 - **WASD / arrow keys** — walk (hold to keep walking)
 - **Click a corridor** — walk there; **right-click** — chalk a cell
-- **F** — spark hint (few charges: lights the true path for a breath)
+- **F** — spark hint (few charges: lights the true path, by way of keys if need be)
 - **C** — chalk mark · **R** — restart floor · **N** — new maze
 - **M** — sound · **H** — help · **Esc** — title
 
 ## Depth
 
-- **5 named floors** that grow for a reason: more loops, thinner light, and from floor 3 **moon wells** that swap you across the maze.
-- **Tools that change the route**: spark hints, chalk marks, moon wells. A wrong turn costs steps, time and stars — par is the enemy, there is no death.
-- **3 difficulties** (Calm Dusk / Standard Night / Long Night): light radius, spark charges, par generosity.
-- **12 feats** (Flawless Wick, Cartographer, Star Keeper, Long Night…), a five-floor ladder with stars and best times in the side panel, and a poster title screen.
-- **Endless Night** after floor 5: procedural floors growing to 31×31 with up to 5 embers and 3 well pairs; deepest floor saved.
-- Mazes are seeded (recursive backtracker + braiding); embers are placed far apart by breadth-first distance, and par is the shortest possible tour. Screenshot staging lives in `game/src/shots.js` (`?shot=cover|title|win|endless`) — an autopilot plays a real run to each frame.
+- **8 named floors in 2 chapters** (The Hedge Dark, The Drowned Deep) that grow for a reason: more loops, thinner light, moon wells from floor 3, and a new hazard each chapter beat — thorns (floor 2), locked gates + brass keys (floor 3), patrolling wardens (floor 4), two keys and two wardens by floor 7.
+- **Hazards with teeth**: thorn traps snare (+2 steps, wick dimmed); wardens patrol fixed rounds inside a visible ring of attention that flares when they scent you — caught means back to the doorstep, +5 seconds, embers and keys kept. Wardens carry their own keys, so a locked gate is no shelter.
+- **Tools that change the route**: spark hints (key-aware pathfinding), chalk marks, moon wells. A wrong turn costs steps, time and stars — par is the enemy, there is no death.
+- **3 difficulties** (Calm Dusk / Standard Night / Long Night): light radius, spark charges, par generosity, warden speed.
+- **20 feats** (Flawless Wick, Cartographer, Thorn Dancer, Unseen, Star Keeper, Deep Night…), a two-chapter ladder with stars and best times in the side panel, and a poster title screen.
+- **Daily Night**: one seeded maze for everyone, fresh each day, best time saved. **Endless Night** after floor 8: procedural floors growing to 31×31 with up to 5 embers, 3 well pairs, 24 thorn traps, 2 keys and 3 wardens; deepest floor saved.
+- Mazes are seeded (recursive backtracker + braiding); embers are placed far apart by breadth-first distance, locks sit on bridge passages with their key proven reachable first, and par is the shortest possible tour through embers, keys and gates (state-space search). Screenshot staging lives in `game/src/shots.js` (`?shot=cover|title|win|endless`) — an autopilot plays a real run to each frame.
 
-Art is all canvas/CSS (indigo night, hedge walls, amber wick-light, gold gate); sound is synthesized WebAudio (footsteps, wall thud, ember chime, gate arpeggio, moon-well whoosh, feat sting, fanfare). Everything is original.
+Art is all canvas/CSS (indigo night, hedge walls, amber wick-light, gold gate, drifting fog, fireflies); sound is synthesized WebAudio (footsteps, wall thud, ember chime, key jingle, lock clunk, thorn snap, warden alarm, gate arpeggio, moon-well whoosh, feat sting, fanfare, ambient night drone). Everything is original.
 
 ## Entry
 

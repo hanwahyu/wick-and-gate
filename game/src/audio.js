@@ -2,8 +2,10 @@
 //
 // A tiny synth: pitched footsteps that climb as you walk, a low thud for a
 // wall (a dead end you can feel), ember chimes, a gate arpeggio, a moon-well
-// whoosh, a feat sting and a win fanfare. The context is created lazily and
-// resumed on the first gesture, so the title screen never needs permission.
+// whoosh, brass-key jingles, lock clunks, thorn snaps, warden alarm ticks,
+// a feat sting, a win fanfare — over a low ambient night drone. The
+// context is created lazily and resumed on the first gesture, so the title
+// screen never needs permission.
 
 export class SoundBank {
   constructor(muted = false) {
@@ -146,5 +148,81 @@ export class SoundBank {
     const notes = finale ? [523, 659, 784, 1047, 1319, 1568] : [523, 659, 784, 1047, 1319];
     notes.forEach((f, i) => this.tone(f, 0.34, { type: 'triangle', volume: 0.2, delay: i * 0.11 }));
     if (finale) this.tone(262, 1.1, { type: 'sine', volume: 0.14, delay: 0.2 });
+  }
+
+  /** Brass key gathered: a bright metallic jingle. */
+  keyPickup() {
+    if (!this.ensure()) return;
+    [1568, 2093, 2637].forEach((f, i) =>
+      this.tone(f, 0.16, { type: 'square', volume: 0.06, delay: i * 0.05 }));
+    this.noise(0.1, { volume: 0.05, from: 3600, to: 1800 });
+  }
+
+  /** Barred hedge-gate, no key: iron refuses. */
+  locked() {
+    if (!this.ensure()) return;
+    this.tone(196, 0.16, { type: 'square', volume: 0.1, slideTo: 147 });
+    this.noise(0.12, { volume: 0.09, from: 900, to: 300 });
+  }
+
+  /** The key turns: clunk, scrape, and the bars swing wide. */
+  unlock() {
+    if (!this.ensure()) return;
+    this.noise(0.14, { volume: 0.12, from: 700, to: 200 });
+    this.tone(392, 0.12, { type: 'square', volume: 0.08, delay: 0.05 });
+    this.tone(587, 0.24, { type: 'triangle', volume: 0.16, delay: 0.16 });
+    this.noise(0.3, { volume: 0.06, from: 500, to: 1200, delay: 0.14 });
+  }
+
+  /** Thorn trap: a dry snap and the wick sputters. */
+  trap() {
+    if (!this.ensure()) return;
+    this.noise(0.16, { volume: 0.18, from: 2800, to: 500 });
+    this.tone(233, 0.2, { type: 'sawtooth', volume: 0.09, slideTo: 117 });
+  }
+
+  /** A warden has your scent: two low alarm ticks. */
+  alarm() {
+    if (!this.ensure()) return;
+    this.tone(1047, 0.09, { type: 'square', volume: 0.07 });
+    this.tone(1047, 0.09, { type: 'square', volume: 0.07, delay: 0.14 });
+  }
+
+  /** Caught: the light goes out, then relights at the doorstep. */
+  caught() {
+    if (!this.ensure()) return;
+    this.tone(659, 0.5, { type: 'sine', volume: 0.18, slideTo: 110 });
+    this.noise(0.5, { volume: 0.1, from: 1200, to: 120 });
+    this.tone(523, 0.3, { type: 'triangle', volume: 0.14, delay: 0.55 });
+  }
+
+  /**
+   * The night itself: two detuned low oscillators through a slow-breathing
+   * filter, quiet enough to walk under. Started once, on first gesture.
+   */
+  ambient() {
+    if (!this.ensure() || this.ambientOn) return;
+    this.ambientOn = true;
+    const gain = this.ctx.createGain();
+    gain.gain.value = 0.035;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 320;
+    const lfo = this.ctx.createOscillator();
+    lfo.frequency.value = 0.07;
+    const lfoGain = this.ctx.createGain();
+    lfoGain.gain.value = 140;
+    lfo.connect(lfoGain);
+    lfoGain.connect(filter.frequency);
+    for (const freq of [65.4, 98.0, 130.8]) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      osc.connect(filter);
+      osc.start();
+    }
+    filter.connect(gain);
+    gain.connect(this.master);
+    lfo.start();
   }
 }

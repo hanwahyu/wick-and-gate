@@ -3,8 +3,10 @@
 // The minimap inks only cells the bearer has actually seen (a small radius
 // around every step). Explored corridors are warm parchment-dark, walls are
 // pale strokes, embers and the Sun Gate appear once seen, chalk is a pale X,
-// moon wells are teal dots, and the bearer is a gold flame-dot with a halo.
-// Unseen maze is simply not drawn — the blank is the point.
+// moon wells are teal dots, brass keys gold diamonds, locked gates barred
+// squares, thorn traps rose ticks, wardens cold eyes on their rounds, and
+// the bearer is a gold flame-dot with a halo. Unseen maze is simply not
+// drawn — the blank is the point.
 
 import { key } from './maze.js';
 
@@ -153,6 +155,74 @@ export function drawMinimap(ctx, maze, view) {
     ctx.fillStyle = view.gateOpen ? '#ffe9a8' : '#8b96c4';
     ctx.beginPath();
     ctx.arc(p.x, p.y, r * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Thorn traps, once seen: rose ticks.
+  ctx.strokeStyle = 'rgba(255,120,110,0.9)';
+  ctx.lineWidth = Math.max(1.3, cell * 0.12);
+  ctx.lineCap = 'round';
+  for (const trap of maze.trapCells) {
+    if (!view.explored.has(key(trap.x, trap.y))) continue;
+    const p = centre(trap.x, trap.y);
+    const r = Math.max(2.2, cell * 0.26);
+    ctx.beginPath();
+    ctx.moveTo(p.x - r, p.y + r); ctx.lineTo(p.x, p.y - r); ctx.lineTo(p.x + r, p.y + r);
+    ctx.stroke();
+  }
+
+  // Brass keys still waiting, once seen: gold ring with a glint.
+  for (const k of maze.keyCells) {
+    if (k.taken || !view.explored.has(key(k.x, k.y))) continue;
+    const p = centre(k.x, k.y);
+    const r = Math.max(3, cell * 0.32) * (1 + Math.sin(t * 2.8) * 0.1);
+    ctx.strokeStyle = '#ffd66e';
+    ctx.lineWidth = Math.max(1.8, cell * 0.14);
+    ctx.beginPath();
+    ctx.arc(p.x - r * 0.3, p.y - r * 0.3, r * 0.55, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(p.x + r * 0.9, p.y + r * 0.9);
+    ctx.stroke();
+  }
+
+  // Locked hedge-gates: a barred square on the passage midpoint.
+  for (const lock of maze.locks) {
+    if (lock.open) continue;
+    if (!view.explored.has(key(lock.a.x, lock.a.y))
+      && !view.explored.has(key(lock.b.x, lock.b.y))) continue;
+    const pa = centre(lock.a.x, lock.a.y);
+    const pb = centre(lock.b.x, lock.b.y);
+    const mx = (pa.x + pb.x) / 2;
+    const my = (pa.y + pb.y) / 2;
+    const s = Math.max(3.4, cell * 0.4);
+    ctx.fillStyle = '#f2b544';
+    ctx.fillRect(mx - s / 2, my - s / 2, s, s);
+    ctx.strokeStyle = '#3a2a08';
+    ctx.lineWidth = Math.max(1.2, cell * 0.1);
+    ctx.strokeRect(mx - s / 2, my - s / 2, s, s);
+    ctx.beginPath();
+    ctx.moveTo(mx, my - s / 2);
+    ctx.lineTo(mx, my + s / 2);
+    ctx.stroke();
+  }
+
+  // Wardens on their rounds, once their cell is inked: cold eyes.
+  for (const w of view.wardens ?? []) {
+    if (!view.explored.has(key(w.cell.x, w.cell.y))) continue;
+    const p = centre(w.cell.x, w.cell.y);
+    const r = Math.max(3.2, cell * 0.34);
+    ctx.fillStyle = '#232038';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = w.alert ? '#ff6e5f' : 'rgba(170,220,255,0.8)';
+    ctx.lineWidth = Math.max(1.4, cell * 0.12);
+    ctx.stroke();
+    ctx.fillStyle = w.alert ? '#ff6e5f' : '#bfe6ff';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, Math.max(1.4, cell * 0.13), 0, Math.PI * 2);
     ctx.fill();
   }
 

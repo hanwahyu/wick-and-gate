@@ -1,17 +1,22 @@
 // main.js — Wick & Gate: game state, the run loop, and every rule that
 // turns walking into a timed, counted, starred descent.
 //
-// Five fogged labyrinths (9x9 to 25x25), 3 embers a floor to unseal the
-// Sun Gate, a minimap that inks as you explore, steps against par for
-// 1-3 stars (15 in all), spark hints, chalk, moon wells, twelve feats,
-// saved bests — then Endless Night, procedural floors without a shore.
+// Eight fogged labyrinths in two chapters (9x9 to 29x29), 3 embers a
+// floor to unseal the Sun Gate, brass keys for locked hedge-gates, thorn
+// traps that snare and dim the wick, hedge wardens walking their rounds,
+// a minimap that inks as you explore, steps against par for 1-3 stars
+// (24 in all), spark hints, chalk, moon wells, twenty feats, a seeded
+// Daily Night, saved bests — then Endless Night, procedural floors
+// without a shore.
 
 import { growMaze, DIR_BY_NAME, key, sameCell } from './maze.js';
 import {
-  FLOORS, DIFFICULTIES, TOTAL_STARS, difficultyById, endlessFloor,
-  starsFor, formatTime,
+  FLOORS, CHAPTERS, DIFFICULTIES, TOTAL_STARS, difficultyById, endlessFloor,
+  dailySpec, starsFor, formatTime,
 } from './levels.js';
-import { loadSave, storeSave, recordFloor, recordEndless, totalStars } from './save.js';
+import {
+  loadSave, storeSave, recordFloor, recordEndless, recordDaily, totalStars,
+} from './save.js';
 import { FeatTracker, FEATS } from './feats.js';
 import { SoundBank } from './audio.js';
 import { Particles } from './particles.js';
@@ -59,17 +64,27 @@ function resize() {
 }
 window.addEventListener('resize', resize);
 
-/** Begin a campaign floor (0-4) or, with endlessDepth > 0, an endless floor. */
-function startFloor(floorIndex, { endlessDepth = 0, seed = null } = {}) {
-  const spec = endlessDepth > 0 ? endlessFloor(endlessDepth) : FLOORS[floorIndex];
+/** First gesture wakes the synth and the night drone under it. */
+function wake() {
+  sound.ensure();
+  sound.ambient();
+}
+
+/**
+ * Begin a run: a campaign floor (0-7), an Endless Night floor
+ * (endlessDepth > 0), or today's seeded Daily Night (daily: true).
+ */
+function startFloor(floorIndex, { endlessDepth = 0, seed = null, daily = false } = {}) {
+  const spec = daily ? dailySpec() : endlessDepth > 0 ? endlessFloor(endlessDepth) : FLOORS[floorIndex];
   const difficulty = difficultyById(save.difficulty);
-  const mazeSeed = seed ?? (endlessDepth > 0
+  const mazeSeed = seed ?? (daily ? spec.seed : endlessDepth > 0
     ? freshSeed()
     : `wick-floor-${floorIndex + 1}`);
   const maze = growMaze(spec, mazeSeed);
   feats.beginRun();
   run = {
-    spec, maze, floorIndex, endlessDepth, seed: mazeSeed,
+    spec, maze, floorIndex: daily ? -1 : floorIndex, endlessDepth, seed: mazeSeed,
+    daily, dailyDate: daily ? spec.date : null,
     player: { ...maze.start },
     facing: 'east',
     fromPx: null, toPx: null, animT: 1, moving: false,
@@ -79,12 +94,18 @@ function startFloor(floorIndex, { endlessDepth = 0, seed = null } = {}) {
     chalk: new Set(),
     steps: 0, bumps: 0, backtracks: 0,
     embersGot: 0, embersTotal: spec.embers,
+    keysHeld: 0, locksOpened: 0, snares: 0, caught: 0,
+    dimLeft: 0, graceLeft: 0, frozen: false,
+    wardens: maze.wardens.map((w) => ({
+      ...w, fromCell: { ...w.cell }, toCell: { ...w.cell },
+      animT: 1, stepTimer: w.phase * difficulty.wardenPeriod, alarmCooldown: 0,
+    })),
     par: Math.max(1, Math.ceil(maze.par * difficulty.parSlack)),
     sparksLeft: difficulty.sparks, sparksUsed: 0,
     hintPath: null, hintLeft: 0,
     elapsedMs: 0, timerRunning: false,
     gateOpen: false, wellArmed: true,
-    bumpCooldown: 0, gateToastCooldown: 0,
+    bumpCooldown: 0, gateToastCooldown: 0, lockToastCooldown: 0,
     exploredRatio: 0, chalkCount: 0,
     won: false,
   };
@@ -99,14 +120,28 @@ function startFloor(floorIndex, { endlessDepth = 0, seed = null } = {}) {
   $('overlay-title').classList.add('hidden');
   $('overlay-win').classList.add('hidden');
   refreshPanels();
-  showToast(hud, endlessDepth > 0
-    ? `☾ Endless Night, floor ${endlessDepth} — ${spec.embers} embers, then the gate.`
-    : `Floor ${floorIndex + 1} · ${spec.name} — gather ${spec.embers} embers, unseal the Sun Gate.`);
+  showToast(hud, startToast(spec, floorIndex, endlessDepth, daily), 3400);
   return run;
 }
 
+function startToast(spec, floorIndex, endlessDepth, daily) {
+  const warnings = [
+    spec.keys ? `find ${spec.keys} brass key${spec.keys > 1 ? 's' : ''} for the locked gates` : null,
+    spec.traps ? 'mind the thorn traps' : null,
+    spec.wardens ? `do not let the warden${spec.wardens > 1 ? 's' : ''} catch you` : null,
+  ].filter(Boolean);
+  const tail = warnings.length ? ` — ${warnings.join(', ')}.` : '.';
+  if (daily) return `☀ ${spec.name} — one maze for everyone today. Gather ${spec.embers} embers${tail}`;
+  if (endlessDepth > 0) return `☾ Endless Night, floor ${endlessDepth} — ${spec.embers} embers, then the gate${tail}`;
+  const chapter = floorIndex === 0 || floorIndex === 4
+    ? `${CHAPTERS[spec.chapter].name}. ` : '';
+  return `${chapter}Floor ${floorIndex + 1} · ${spec.name} — gather ${spec.embers} embers, unseal the Sun Gate${tail}`;
+}
+
 function lightCells() {
-  return Math.max(1.4, run.spec.light + difficultyById(save.difficulty).lightBonus);
+  const base = run.spec.light + difficultyById(save.difficulty).lightBonus;
+  const dimmed = run.dimLeft > 0 ? base * 0.55 : base;
+  return Math.max(1.4, dimmed);
 }
 
 function reveal() {
@@ -115,7 +150,8 @@ function reveal() {
 }
 
 function refreshPanels() {
-  renderLadder(hud, save, run && run.endlessDepth === 0 ? run.floorIndex : -1,
+  renderLadder(hud, save,
+    run && run.endlessDepth === 0 && !run.daily ? run.floorIndex : -1,
     (i) => { selectedFloor = i; startFloor(i); });
   renderFeats(hud, save);
   if (run) updateRunHud(hud, run, save);
@@ -133,6 +169,32 @@ function awardFeats(list) {
   }
 }
 
+/** Key/lock state as masks, for the maze's route-finder. */
+function runKeyState() {
+  let locksMask = 0;
+  run.maze.locks.forEach((lock, i) => { if (lock.open) locksMask |= 1 << i; });
+  let keysMask = 0;
+  run.maze.keyCells.forEach((k, i) => { if (k.taken) keysMask |= 1 << i; });
+  return { keys: run.keysHeld, locksMask, keysMask };
+}
+
+/** Open a locked hedge-gate with a held key. Caller checked the key. */
+function openLock(lockIndex) {
+  const lock = run.maze.locks[lockIndex];
+  lock.open = true;
+  run.keysHeld--;
+  run.locksOpened++;
+  const pa = cellCenter(layout, lock.a.x, lock.a.y);
+  const pb = cellCenter(layout, lock.b.x, lock.b.y);
+  const mx = (pa.x + pb.x) / 2;
+  const my = (pa.y + pb.y) / 2;
+  particles.burst(mx, my, '#ffd66e', 24, 130);
+  particles.floatText(mx, my - layout.cell * 0.6, 'GATE OPEN', '#ffd66e');
+  sound.unlock();
+  awardFeats(feats.onEvent('unlock', run));
+  showToast(hud, `The brass key turns — hedge-gate open (${run.locksOpened}/${run.spec.keys}).`);
+}
+
 /** One attempted step. Returns true if the bearer actually moved. */
 function tryStep(dirName, { countBump = true } = {}) {
   if (mode !== 'playing' || !run || run.won || run.animT < 1) return false;
@@ -148,8 +210,22 @@ function tryStep(dirName, { countBump = true } = {}) {
     }
     return false;
   }
+  const target = { x: run.player.x + dir.dx, y: run.player.y + dir.dy };
+  const lockIndex = run.maze.lockIndexBetween(run.player, target);
+  if (lockIndex >= 0 && !run.maze.locks[lockIndex].open) {
+    if (run.keysHeld <= 0) {
+      if (run.lockToastCooldown <= 0) {
+        run.lockToastCooldown = 2.2;
+        shake = Math.max(shake, 2.2);
+        sound.locked();
+        showToast(hud, 'Locked. This hedge-gate wants a brass key — one glints somewhere in the maze.');
+      }
+      return false;
+    }
+    openLock(lockIndex);
+  }
   const from = { ...run.player };
-  run.player = { x: run.player.x + dir.dx, y: run.player.y + dir.dy };
+  run.player = target;
   run.fromPx = cellCenter(layout, from.x, from.y);
   run.toPx = cellCenter(layout, run.player.x, run.player.y);
   run.animT = 0;
@@ -173,6 +249,35 @@ function arrive({ countStep }) {
   }
   reveal();
   awardFeats(feats.onEvent('explore', run));
+
+  // Brass key pickup.
+  const brassKey = run.maze.keyAt(x, y);
+  if (brassKey && !brassKey.taken) {
+    brassKey.taken = true;
+    run.keysHeld++;
+    save.totalKeys++;
+    const p = cellCenter(layout, x, y);
+    particles.burst(p.x, p.y, '#ffd66e', 22, 140);
+    particles.floatText(p.x, p.y - layout.cell * 0.5, 'BRASS KEY', '#ffd66e');
+    sound.keyPickup();
+    awardFeats(feats.onEvent('key', run));
+    showToast(hud, `Brass key in hand (${run.keysHeld} held). A locked hedge-gate will open for it.`);
+    storeSave(save);
+  }
+
+  // Thorn trap: snared — steps wasted, wick dimmed, pride dented.
+  if (countStep && run.maze.isTrap(x, y)) {
+    run.snares++;
+    run.steps += 2;
+    run.dimLeft = 5;
+    shake = Math.max(shake, 4.5);
+    const p = cellCenter(layout, x, y);
+    particles.burst(p.x, p.y, '#ff8a7a', 20, 120);
+    particles.floatText(p.x, p.y - layout.cell * 0.5, 'SNARED +2', '#ff8a7a');
+    sound.trap();
+    awardFeats(feats.onEvent('trap', run));
+    showToast(hud, 'Thorns! Snared — +2 steps and the wick burns low for a while.');
+  }
 
   // Ember pickup.
   const ember = run.maze.embers.find((e) => !e.taken && e.x === x && e.y === y);
@@ -199,6 +304,13 @@ function arrive({ countStep }) {
     storeSave(save);
   }
 
+  // Walked straight into a warden.
+  if (!run.won && run.graceLeft <= 0
+    && run.wardens.some((w) => sameCell(w.cell, run.player))) {
+    caughtByWarden();
+    return;
+  }
+
   // Moon well: swap across the maze, once per landing.
   const partner = run.maze.wellPartner(x, y);
   if (partner && run.wellArmed && !sameCell(run.player, run.maze.gate)) {
@@ -218,7 +330,7 @@ function arrive({ countStep }) {
     awardFeats(feats.onEvent('well', run));
     reveal();
     showToast(hud, 'The moon well swaps you across the maze.');
-    return;
+    return 'well';
   }
   if (!partner) run.wellArmed = true;
 
@@ -235,6 +347,68 @@ function arrive({ countStep }) {
   updateRunHud(hud, run, save);
 }
 
+/** A warden has you: light out, back to the doorstep, +5 seconds. */
+function caughtByWarden() {
+  run.caught++;
+  save.totalCaught++;
+  run.elapsedMs += 5000;
+  run.graceLeft = 2.5;
+  run.autoPath = [];
+  const p = cellCenter(layout, run.player.x, run.player.y);
+  particles.burst(p.x, p.y, '#ff6e5f', 34, 170);
+  particles.floatText(p.x, p.y - layout.cell * 0.6, 'CAUGHT +5s', '#ff8a7a');
+  sound.caught();
+  shake = Math.max(shake, 5);
+  run.player = { ...run.maze.start };
+  const q = cellCenter(layout, run.player.x, run.player.y);
+  run.fromPx = { ...q };
+  run.toPx = { ...q };
+  run.animT = 1;
+  run.moving = false;
+  particles.burst(q.x, q.y, '#ffd66e', 22, 120);
+  reveal();
+  showToast(hud, 'Caught! The warden drags you back to the doorstep — embers and keys kept, +5 seconds.', 3200);
+  storeSave(save);
+  updateRunHud(hud, run, save);
+}
+
+/** Wardens walk their rounds; scent, alarm and capture live here. */
+function updateWardens(dt) {
+  const period = difficultyById(save.difficulty).wardenPeriod;
+  for (const w of run.wardens) {
+    w.alarmCooldown = Math.max(0, w.alarmCooldown - dt);
+    if (w.animT < 1) w.animT = Math.min(1, w.animT + dt / (period * 0.82));
+    if (!run.frozen && run.timerRunning && !run.won) {
+      w.stepTimer -= dt;
+      if (w.stepTimer <= 0) {
+        w.stepTimer = period;
+        let next = w.i + w.dirSign;
+        if (next < 0 || next >= w.route.length) {
+          w.dirSign *= -1;
+          next = w.i + w.dirSign;
+        }
+        w.i = next;
+        w.fromCell = { ...w.cell };
+        w.cell = { ...w.route[w.i] };
+        w.toCell = { ...w.cell };
+        w.animT = 0;
+        if (run.graceLeft <= 0 && sameCell(w.cell, run.player)) {
+          caughtByWarden();
+          return;
+        }
+      }
+    }
+    const dist = Math.hypot(w.cell.x - run.player.x, w.cell.y - run.player.y);
+    const alert = dist <= 2.3 && !run.won;
+    if (alert && !w.alert && w.alarmCooldown <= 0 && run.timerRunning) {
+      sound.alarm();
+      w.alarmCooldown = 4;
+      showToast(hud, 'A warden has your scent — break away!', 1800);
+    }
+    w.alert = alert;
+  }
+}
+
 /** Floor cleared: stars, records, feats, fanfare, the win card. */
 function winFloor() {
   if (run.won) return;
@@ -243,16 +417,21 @@ function winFloor() {
   mode = 'won';
   run.stars = starsFor(run.steps, run.par);
   run.timeMs = run.elapsedMs;
-  run.floorIndex = run.endlessDepth > 0 ? 99 : run.floorIndex;
+  const finale = !run.daily && run.endlessDepth === 0 && run.floorIndex === FLOORS.length - 1;
 
   let improved = { stars: false, time: false, steps: false };
   let depthRecord = false;
-  if (run.endlessDepth > 0) {
+  let dailyRecord = false;
+  if (run.daily) {
+    dailyRecord = recordDaily(save, run.dailyDate, {
+      timeMs: run.timeMs, steps: run.steps, stars: run.stars,
+    });
+  } else if (run.endlessDepth > 0) {
     depthRecord = recordEndless(save, run.endlessDepth, run.timeMs);
   } else {
     improved = recordFloor(save, run.floorIndex, {
       stars: run.stars, timeMs: run.timeMs, steps: run.steps,
-    });
+    }, finale);
   }
   const newFeats = feats.onFloorCleared(run, totalStars(save));
   storeSave(save);
@@ -260,17 +439,22 @@ function winFloor() {
   const g = cellCenter(layout, run.maze.gate.x, run.maze.gate.y);
   particles.burst(g.x, g.y, '#ffd66e', 70, 230);
   particles.burst(g.x, g.y, '#57d8c9', 36, 170);
-  sound.win(run.floorIndex === 4 || run.endlessDepth > 0);
+  sound.win(finale || run.endlessDepth > 0 || run.daily);
 
-  const finale = run.floorIndex === 4;
-  $('win-title').textContent = run.endlessDepth > 0
-    ? `☾ Endless floor ${run.endlessDepth} cleared!`
-    : finale ? '☀ Dawn! All five labyrinths cleared!' : `Floor ${run.floorIndex + 1} cleared!`;
-  $('win-sub').textContent = run.endlessDepth > 0
-    ? 'The night deepens. Endless Night floor ' + (run.endlessDepth + 1) + ' is already growing.'
-    : finale
-      ? 'The wick did its work. Endless Night is unlocked — how deep can you go?'
-      : `${run.spec.name} is behind you. ${FLOORS[run.floorIndex + 1].name} waits below.`;
+  $('win-title').textContent = run.daily
+    ? '☀ Daily Night cleared!'
+    : run.endlessDepth > 0
+      ? `☾ Endless floor ${run.endlessDepth} cleared!`
+      : finale ? '☀ Dawn! All eight labyrinths cleared!' : `Floor ${run.floorIndex + 1} cleared!`;
+  $('win-sub').textContent = run.daily
+    ? 'Same maze for everyone today — your time is the one to beat tomorrow.'
+    : run.endlessDepth > 0
+      ? 'The night deepens. Endless Night floor ' + (run.endlessDepth + 1) + ' is already growing.'
+      : finale
+        ? 'The wick did its work. Endless Night is unlocked — how deep can you go?'
+        : run.floorIndex === 3
+          ? 'Chapter I is behind you. Below waits the Drowned Deep — wardens walk there.'
+          : `${run.spec.name} is behind you. ${FLOORS[run.floorIndex + 1].name} waits below.`;
   $('win-stars').innerHTML =
     '★'.repeat(run.stars) + `<span class="off">${'★'.repeat(3 - run.stars)}</span>`;
   $('win-time').textContent = formatTime(run.timeMs);
@@ -280,16 +464,20 @@ function winFloor() {
   $('win-feats').innerHTML = newFeats.length > 0
     ? newFeats.map((f) => `<div class="feat got"><span class="dot">✦</span><span><b>${f.name}</b> — ${f.desc}</span></div>`).join('')
     : `<div class="feat"><span class="dot">○</span><span>Feats held: <b>${save.feats.length}/${FEATS.length}</b> — the panel lists the rest.</span></div>`;
-  $('win-best').textContent = run.endlessDepth > 0
-    ? (depthRecord ? 'New deepest Endless Night floor!' : `Deepest Endless Night floor: ${save.endlessBest}.`)
-    : improved.time && improved.stars
-      ? 'New best time and new best stars on this floor!'
-      : improved.time ? 'New best time on this floor!'
-        : improved.stars ? 'New best stars on this floor!'
-          : `Best here: ${'★'.repeat(save.bestStars[run.floorIndex])} · ${formatTime(save.bestTimeMs[run.floorIndex] ?? run.timeMs)}`;
-  $('btn-win-next').textContent = run.endlessDepth > 0
-    ? `Descend to endless ${run.endlessDepth + 1} →`
-    : finale ? '☾ Enter Endless Night →' : `Next floor: ${FLOORS[run.floorIndex + 1].name} →`;
+  $('win-best').textContent = run.daily
+    ? (dailyRecord ? 'New best Daily Night time!' : `Daily best: ${formatTime(save.dailyBest.timeMs)}.`)
+    : run.endlessDepth > 0
+      ? (depthRecord ? 'New deepest Endless Night floor!' : `Deepest Endless Night floor: ${save.endlessBest}.`)
+      : improved.time && improved.stars
+        ? 'New best time and new best stars on this floor!'
+        : improved.time ? 'New best time on this floor!'
+          : improved.stars ? 'New best stars on this floor!'
+            : `Best here: ${'★'.repeat(save.bestStars[run.floorIndex])} · ${formatTime(save.bestTimeMs[run.floorIndex] ?? run.timeMs)}`;
+  $('btn-win-next').textContent = run.daily
+    ? 'Back to the campaign →'
+    : run.endlessDepth > 0
+      ? `Descend to endless ${run.endlessDepth + 1} →`
+      : finale ? '☾ Enter Endless Night →' : `Next floor: ${FLOORS[run.floorIndex + 1].name} →`;
   $('overlay-win').classList.remove('hidden');
   awardFeats(newFeats);
   refreshPanels();
@@ -302,19 +490,28 @@ function useSpark() {
     showToast(hud, 'No sparks left on this floor. Chalk and the map must do.');
     return;
   }
+  const state = runKeyState();
   const targets = run.maze.embers.filter((e) => !e.taken);
   const goal = targets.length > 0
-    ? targets.sort((a, b) => run.maze.distance(run.player, a) - run.maze.distance(run.player, b))[0]
+    ? targets.sort((a, b) =>
+      run.maze.distance(run.player, a, state) - run.maze.distance(run.player, b, state))[0]
     : run.maze.gate;
-  const path = run.maze.pathBetween(run.player, goal);
-  if (!path || path.length < 2) return;
+  const path = run.maze.pathBetween(run.player, goal, state);
+  if (!path || path.length < 2) {
+    showToast(hud, 'The spark gutters — a locked gate bars every path. A brass key comes first.');
+    return;
+  }
   run.sparksLeft--;
   run.sparksUsed++;
   run.hintPath = path;
   run.hintLeft = 3.2;
   sound.spark();
+  const viaKey = path.some((c) => {
+    const k = run.maze.keyAt(c.x, c.y);
+    return k && !k.taken;
+  });
   showToast(hud, targets.length > 0
-    ? `The spark shows the way to an ember (${path.length - 1} steps).`
+    ? `The spark shows the way to an ember (${path.length - 1} steps${viaKey ? ', by way of a brass key' : ''}).`
     : `The spark shows the way to the Sun Gate (${path.length - 1} steps).`);
   updateRunHud(hud, run, save);
 }
@@ -339,8 +536,11 @@ function toggleChalk(cell = run?.player) {
 /** Click-to-walk: pathfind through corridors (and wells) and stroll there. */
 function walkTo(cell) {
   if (mode !== 'playing' || !run || run.won) return;
-  const path = run.maze.pathBetween(run.player, cell);
-  if (!path || path.length < 2) return;
+  const path = run.maze.pathBetween(run.player, cell, runKeyState());
+  if (!path || path.length < 2) {
+    showToast(hud, 'No open way there — a locked gate or a wall bars it. Find a brass key.');
+    return;
+  }
   run.autoPath = path.slice(1);
   sound.click();
 }
@@ -366,7 +566,7 @@ function followAutoPath() {
   const dir = directionTo(run.player, next);
   if (dir) {
     run.autoPath.shift();
-    tryStep(dir, { countBump: false });
+    if (!tryStep(dir, { countBump: false })) run.autoPath = [];
   } else if (run.maze.wellPartner(run.player.x, run.player.y)) {
     // The path's next cell is the well twin; stepping in already swapped us,
     // so just drop it and keep walking from the far side.
@@ -381,6 +581,11 @@ function walkCellsInstant(cells) {
   for (let i = 0; i < cells.length; i++) {
     const cell = cells[i];
     if (sameCell(cell, run.player)) continue;
+    const lockIndex = run.maze.lockIndexBetween(run.player, cell);
+    if (lockIndex >= 0 && !run.maze.locks[lockIndex].open) {
+      if (run.keysHeld <= 0) break;
+      openLock(lockIndex);
+    }
     const dir = directionTo(run.player, cell);
     if (dir) run.facing = dir;
     run.player = { x: cell.x, y: cell.y };
@@ -389,12 +594,16 @@ function walkCellsInstant(cells) {
     run.fromPx = { ...p };
     run.toPx = { ...p };
     run.animT = 1;
-    arrive({ countStep: true });
+    const arrived = arrive({ countStep: true });
     if (run.won) break;
     // A moon well may have swapped us onto a later cell of this very path
-    // (the path's well edge). Skip ahead to it instead of walking back.
-    const ahead = cells.findIndex((c, j) => j > i && sameCell(c, run.player));
-    if (ahead > i) i = ahead;
+    // (the path's well edge). Skip ahead to it instead of walking back —
+    // but only on a swap: a path that loops back through the current cell
+    // (a key detour, say) must be walked in full.
+    if (arrived === 'well') {
+      const ahead = cells.findIndex((c, j) => j > i && sameCell(c, run.player));
+      if (ahead > i) i = ahead;
+    }
   }
   updateRunHud(hud, run, save);
 }
@@ -424,10 +633,15 @@ function buildTitle() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = i === selectedFloor ? 'on' : '';
-    btn.innerHTML = `<b>${i + 1} · ${floor.name}</b><small>${floor.w}×${floor.h} · ` +
+    const tags = [
+      `${floor.w}×${floor.h}`,
+      floor.keys ? `${floor.keys} key${floor.keys > 1 ? 's' : ''}` : null,
+      floor.wardens ? `${floor.wardens} warden${floor.wardens > 1 ? 's' : ''}` : null,
+    ].filter(Boolean).join(' · ');
+    btn.innerHTML = `<b>${i + 1} · ${floor.name}</b><small>${tags} · ` +
       `${'★'.repeat(save.bestStars[i] || 0)}${'☆'.repeat(3 - (save.bestStars[i] || 0))}` +
       `${save.bestTimeMs[i] == null ? '' : ` · ${formatTime(save.bestTimeMs[i])}`}</small>`;
-    btn.title = floor.blurb;
+    btn.title = `${CHAPTERS[floor.chapter].name} — ${floor.blurb}`;
     btn.addEventListener('click', () => {
       selectedFloor = i;
       sound.click();
@@ -439,12 +653,17 @@ function buildTitle() {
     `${save.feats.includes(f.id) ? '✦' : '○'} ${f.name}`).join(' · ');
   $('title-best').innerHTML =
     `Stars <b>★ ${totalStars(save)}/${TOTAL_STARS}</b> · Feats <b>${save.feats.length}/${FEATS.length}</b>` +
-    (save.endlessBest > 0 ? ` · Endless best <b>floor ${save.endlessBest}</b>` : '');
+    (save.endlessBest > 0 ? ` · Endless best <b>floor ${save.endlessBest}</b>` : '') +
+    (save.dailyBest ? ` · Daily best <b>${formatTime(save.dailyBest.timeMs)}</b>` : '');
   const endlessBtn = $('btn-endless');
   endlessBtn.disabled = !save.campaignDone;
   endlessBtn.textContent = save.campaignDone
     ? `☾ Endless Night${save.endlessBest > 0 ? ` (best floor ${save.endlessBest})` : ''}`
-    : '☾ Endless Night — clear floor 5 to unlock';
+    : '☾ Endless Night — clear floor 8 to unlock';
+  const daily = dailySpec();
+  $('btn-daily').textContent = save.dailyBest && save.dailyBest.date === daily.date
+    ? `☀ Daily Night · ${daily.date} (best ${formatTime(save.dailyBest.timeMs)})`
+    : `☀ Daily Night · ${daily.date}`;
   $('title-bestline').innerHTML = save.campaignDone
     ? 'Dawn reached once already. The Long Night keeps growing — beat par, ink the map, earn the last feats.'
     : 'Best times, stars and feats are saved on this device. No network, no account — just the wick.';
@@ -460,25 +679,31 @@ function showTitle() {
 }
 
 // ------------------------------------------------------------------ input
+function restartRun(fresh = false) {
+  if (!run) return;
+  if (run.daily) startFloor(0, { daily: true });
+  else if (run.endlessDepth > 0) {
+    startFloor(0, { endlessDepth: run.endlessDepth, seed: fresh ? freshSeed() : run.seed });
+  } else {
+    startFloor(run.floorIndex, { seed: fresh ? freshSeed() : run.seed });
+  }
+}
+
 const input = bindInput(canvas, {
   onDirection(dir) {
-    sound.ensure();
+    wake();
     if (mode === 'playing' && run) {
       run.autoPath = [];
       tryStep(dir);
     }
   },
   onAction(action) {
-    sound.ensure();
+    wake();
     if (action === 'spark') useSpark();
     else if (action === 'chalk') toggleChalk();
-    else if (action === 'restart' && run) {
-      startFloor(run.floorIndex === 99 ? 0 : run.floorIndex,
-        { endlessDepth: run.endlessDepth, seed: run.seed });
-    } else if (action === 'new' && run) {
-      startFloor(run.floorIndex === 99 ? 0 : run.floorIndex,
-        { endlessDepth: run.endlessDepth, seed: freshSeed() });
-    } else if (action === 'mute') toggleMute();
+    else if (action === 'restart') restartRun(false);
+    else if (action === 'new') restartRun(true);
+    else if (action === 'mute') toggleMute();
     else if (action === 'help') toggleHelp();
     else if (action === 'escape') {
       if (helpOpen) toggleHelp();
@@ -489,7 +714,7 @@ const input = bindInput(canvas, {
     }
   },
   onClickCell(px, py, button) {
-    sound.ensure();
+    wake();
     if (mode !== 'playing' || !run || !layout) return;
     const cell = cellAtPixel(layout, run.maze, px, py);
     if (!cell) return;
@@ -513,36 +738,28 @@ function toggleHelp() {
 
 function nextAfterWin() {
   if (!run) return;
-  if (run.endlessDepth > 0) startFloor(0, { endlessDepth: run.endlessDepth + 1 });
-  else if (run.floorIndex >= 4) startFloor(0, { endlessDepth: 1 });
+  if (run.daily) startFloor(selectedFloor);
+  else if (run.endlessDepth > 0) startFloor(0, { endlessDepth: run.endlessDepth + 1 });
+  else if (run.floorIndex >= FLOORS.length - 1) startFloor(0, { endlessDepth: 1 });
   else {
     selectedFloor = run.floorIndex + 1;
     startFloor(selectedFloor);
   }
 }
 
-$('btn-start').addEventListener('click', () => { sound.ensure(); startFloor(selectedFloor); });
-$('btn-endless').addEventListener('click', () => { sound.ensure(); startFloor(0, { endlessDepth: 1 }); });
+$('btn-start').addEventListener('click', () => { wake(); startFloor(selectedFloor); });
+$('btn-daily').addEventListener('click', () => { wake(); startFloor(0, { daily: true }); });
+$('btn-endless').addEventListener('click', () => { wake(); startFloor(0, { endlessDepth: 1 }); });
 $('btn-win-next').addEventListener('click', () => { sound.click(); nextAfterWin(); });
-$('btn-win-retry').addEventListener('click', () => {
-  sound.click();
-  startFloor(run.floorIndex === 99 ? 0 : run.floorIndex,
-    { endlessDepth: run.endlessDepth, seed: run.seed });
-});
+$('btn-win-retry').addEventListener('click', () => { sound.click(); restartRun(false); });
 $('btn-win-title').addEventListener('click', () => { sound.click(); showTitle(); });
 $('btn-help-close').addEventListener('click', toggleHelp);
 $('btn-help').addEventListener('click', toggleHelp);
 $('btn-hint').addEventListener('click', useSpark);
 $('tool-spark').addEventListener('click', useSpark);
 $('tool-chalk').addEventListener('click', () => toggleChalk());
-$('btn-restart').addEventListener('click', () => {
-  if (run) startFloor(run.floorIndex === 99 ? 0 : run.floorIndex,
-    { endlessDepth: run.endlessDepth, seed: run.seed });
-});
-$('btn-new').addEventListener('click', () => {
-  if (run) startFloor(run.floorIndex === 99 ? 0 : run.floorIndex,
-    { endlessDepth: run.endlessDepth, seed: freshSeed() });
-});
+$('btn-restart').addEventListener('click', () => restartRun(false));
+$('btn-new').addEventListener('click', () => restartRun(true));
 $('btn-sound').addEventListener('click', toggleMute);
 
 // ------------------------------------------------------------------- loop
@@ -553,6 +770,9 @@ function frame(now) {
   if (run) {
     run.bumpCooldown = Math.max(0, run.bumpCooldown - dt);
     run.gateToastCooldown = Math.max(0, run.gateToastCooldown - dt);
+    run.lockToastCooldown = Math.max(0, run.lockToastCooldown - dt);
+    run.dimLeft = Math.max(0, run.dimLeft - dt);
+    run.graceLeft = Math.max(0, run.graceLeft - dt);
     if (run.hintLeft > 0) {
       run.hintLeft -= dt;
       if (run.hintLeft <= 0) run.hintPath = null;
@@ -566,14 +786,22 @@ function frame(now) {
       if (run.animT >= 1) run.moving = false;
     }
     if (mode === 'playing' && !helpOpen) {
+      updateWardens(dt);
       const held = input.currentDirection();
       if (held && run.animT >= 1) tryStep(held, { countBump: false });
       else followAutoPath();
     }
-    // The open gate breathes sparks.
+    // The open gate breathes sparks; embers shed slow motes.
     if (run.gateOpen && Math.random() < 0.5) {
       const g = cellCenter(layout, run.maze.gate.x, run.maze.gate.y);
       particles.drift(g.x, g.y + layout.cell * 0.3, '#ffd66e');
+    }
+    if (Math.random() < 0.3) {
+      const ember = run.maze.embers.find((e) => !e.taken);
+      if (ember) {
+        const p = cellCenter(layout, ember.x, ember.y);
+        particles.drift(p.x, p.y + layout.cell * 0.2, '#ffb347');
+      }
     }
     particles.update(dt);
     draw(dt);
@@ -589,6 +817,20 @@ function playerPixel() {
     x: run.fromPx.x + (run.toPx.x - run.fromPx.x) * ease,
     y: run.fromPx.y + (run.toPx.y - run.fromPx.y) * ease,
   };
+}
+
+function wardenPixels() {
+  return run.wardens.map((w) => {
+    const from = cellCenter(layout, w.fromCell.x, w.fromCell.y);
+    const to = cellCenter(layout, w.toCell.x, w.toCell.y);
+    const t = w.animT;
+    const ease = t * t * (3 - 2 * t);
+    return {
+      x: from.x + (to.x - from.x) * ease,
+      y: from.y + (to.y - from.y) * ease,
+      alert: w.alert, phase: w.phase,
+    };
+  });
 }
 
 function draw() {
@@ -607,12 +849,13 @@ function draw() {
     gateOpen: run.gateOpen, embersLeft: run.embersTotal - run.embersGot,
     hintPath: run.hintPath, hintLeft: run.hintLeft,
     lightCells: lightCells(), steps: run.steps,
+    wardensPx: wardenPixels(),
   });
   particles.draw(ctx);
   ctx.restore();
   drawMinimap(minimapCtx, run.maze, {
     explored: run.explored, chalk: run.chalk, player: run.player,
-    gateOpen: run.gateOpen, time: clock,
+    gateOpen: run.gateOpen, time: clock, wardens: run.wardens,
   });
 }
 
@@ -625,12 +868,20 @@ requestAnimationFrame(frame);
 
 // Screenshot staging (?shot=cover|title|win|endless) and a small test API.
 const api = {
-  startFloor, showTitle, useSpark, toggleChalk, walkCellsInstant,
+  startFloor, showTitle, useSpark, toggleChalk, walkCellsInstant, tryStep,
+  startDaily: () => startFloor(0, { daily: true }),
+  // Staging/test only: frozen wardens neither patrol nor catch.
+  freezeWardens(value = true) {
+    if (!run) return;
+    run.frozen = value;
+    run.graceLeft = value ? Infinity : 0;
+  },
   get run() { return run; },
   get save() { return save; },
   get mode() { return mode; },
   setElapsed(ms) { if (run) { run.elapsedMs = ms; run.timerRunning = true; } },
   refreshPanels, buildTitle,
+  clearParticles: () => particles.clear(),
   storeSave: () => storeSave(save),
 };
 window.WICK = api;

@@ -1,10 +1,11 @@
 // hud.js — the top bar, the side panel, toasts and feat banners.
 //
 // DOM over canvas, so numbers stay crisp. The panel is the game's memory:
-// minimap, this run's numbers, the five-floor ladder with stars, and the
-// twelve feats — every system visible at once, all the time.
+// minimap, this run's numbers (embers, keys, snares, warden catches), the
+// two-chapter, eight-floor ladder with stars, and the twenty feats —
+// every system visible at once, all the time.
 
-import { FLOORS, TOTAL_STARS, formatTime } from './levels.js';
+import { FLOORS, CHAPTERS, TOTAL_STARS, formatTime } from './levels.js';
 import { FEATS } from './feats.js';
 import { totalStars } from './save.js';
 
@@ -17,6 +18,7 @@ export function bindHud() {
     status: $('status'),
     pFloor: $('p-floor'), pTime: $('p-time'), pSteps: $('p-steps'),
     pExplored: $('p-explored'), pBumps: $('p-bumps'), pBack: $('p-back'),
+    pKeys: $('p-keys'), pCaught: $('p-caught'), pSnares: $('p-snares'),
     pBest: $('p-best'), parBar: $('par-bar'), embersRow: $('embers-row'),
     ladder: $('ladder'), featlist: $('featlist'), featCount: $('feat-count'),
     totalStars: $('p-total-stars'), endlessBest: $('p-endless-best'),
@@ -56,7 +58,9 @@ const starIcons = (n) => '★'.repeat(n) + '☆'.repeat(Math.max(0, 3 - n));
 export function updateRunHud(hud, run, save) {
   const floorLabel = run.endlessDepth > 0
     ? `☾ ${run.spec.name}`
-    : `Floor ${run.floorIndex + 1} · ${run.spec.name}`;
+    : run.daily
+      ? `☀ ${run.spec.name}`
+      : `Floor ${run.floorIndex + 1} · ${run.spec.name}`;
   hud.floor.textContent = floorLabel;
   hud.pFloor.textContent = floorLabel;
   const time = formatTime(run.elapsedMs);
@@ -70,6 +74,11 @@ export function updateRunHud(hud, run, save) {
   hud.pExplored.textContent = `${Math.round(run.exploredRatio * 100)}%`;
   hud.pBumps.textContent = String(run.bumps);
   hud.pBack.textContent = String(run.backtracks);
+  hud.pKeys.textContent = run.spec.keys > 0
+    ? `${'⚿'.repeat(run.keysHeld)}${run.keysHeld ? ' ' : ''}(${run.keysHeld} held · ${run.locksOpened}/${run.spec.keys} gates open)`
+    : 'no locked gates here';
+  hud.pCaught.textContent = String(run.caught);
+  hud.pSnares.textContent = String(run.snares);
   const fill = hud.parBar.querySelector('i');
   fill.style.width = `${Math.min(100, (run.steps / Math.max(1, run.par)) * 100)}%`;
   hud.parBar.classList.toggle('over', run.steps > run.par);
@@ -83,7 +92,10 @@ export function updateRunHud(hud, run, save) {
     : `Only corridors you have walked are inked. ${run.embersTotal - run.embersGot} ember(s) still burn somewhere in the blank.`;
   hud.pBest.textContent = run.endlessDepth > 0
     ? (save.endlessBest > 0 ? `depth ${save.endlessBest}` : '—')
-    : bestLabel(save, run.floorIndex);
+    : run.daily
+      ? (save.dailyBest && save.dailyBest.date === run.dailyDate
+        ? `${starIcons(save.dailyBest.stars)} · ${formatTime(save.dailyBest.timeMs)}` : 'first attempt today')
+      : bestLabel(save, run.floorIndex);
 }
 
 function bestLabel(save, floorIndex) {
@@ -93,18 +105,32 @@ function bestLabel(save, floorIndex) {
   return `${starIcons(stars)} · ${time == null ? '—' : formatTime(time)}`;
 }
 
-/** The five-floor ladder with stars and best times; click to jump floors. */
+/** The two-chapter, eight-floor ladder with stars; click to jump floors. */
 export function renderLadder(hud, save, currentFloor, onPick) {
   hud.ladder.innerHTML = '';
+  let lastChapter = -1;
   FLOORS.forEach((floor, i) => {
+    if (floor.chapter !== lastChapter) {
+      lastChapter = floor.chapter;
+      const head = document.createElement('div');
+      head.className = 'chap';
+      head.textContent = CHAPTERS[floor.chapter].name;
+      hud.ladder.appendChild(head);
+    }
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `rung${i === currentFloor ? ' on' : ''}`;
     const best = save.bestTimeMs[i];
+    const tags = [
+      `${floor.w}×${floor.h}`,
+      floor.keys ? `${floor.keys} key${floor.keys > 1 ? 's' : ''}` : null,
+      floor.traps ? 'thorns' : null,
+      floor.wardens ? `${floor.wardens} warden${floor.wardens > 1 ? 's' : ''}` : null,
+      best == null ? null : `best ${formatTime(best)}`,
+    ].filter(Boolean).join(' · ');
     btn.innerHTML =
       `<span class="no">${i + 1}</span>` +
-      `<span class="nm">${floor.name}<small>${floor.w}×${floor.h} · ${floor.embers} embers` +
-      `${best == null ? '' : ` · best ${formatTime(best)}`}</small></span>` +
+      `<span class="nm">${floor.name}<small>${tags}</small></span>` +
       `<span class="st">${starIcons(save.bestStars[i] || 0)}</span>`;
     btn.title = floor.blurb;
     btn.addEventListener('click', () => onPick(i));
@@ -112,10 +138,10 @@ export function renderLadder(hud, save, currentFloor, onPick) {
   });
   hud.totalStars.textContent = `★ ${totalStars(save)} / ${TOTAL_STARS}`;
   hud.endlessBest.textContent = save.endlessBest > 0
-    ? `floor ${save.endlessBest}` : (save.campaignDone ? 'unlocked' : 'clear floor 5');
+    ? `floor ${save.endlessBest}` : (save.campaignDone ? 'unlocked' : 'clear floor 8');
 }
 
-/** All twelve feats, earned lit, unearned dim — the meta-game at a glance. */
+/** All twenty feats, earned lit, unearned dim — the meta-game at a glance. */
 export function renderFeats(hud, save) {
   hud.featlist.innerHTML = '';
   for (const feat of FEATS) {

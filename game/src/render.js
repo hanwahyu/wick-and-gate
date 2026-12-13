@@ -1,10 +1,14 @@
-// render.js — drawing the labyrinth: hedges, wick-light, embers, the gate.
+// render.js — drawing the labyrinth: hedges, wick-light, embers, the gate,
+// and everything that hunts or bars the bearer.
 //
 // The whole maze is always readable (a judge must see a maze), but cells you
 // have explored burn warm under the wick while unexplored corridors stay
 // cold indigo — so the picture itself shows the map filling in. Walls are
 // hedge blocks with a lit top edge; the Sun Gate is a gold ring that turns
-// from sealed grey to radiant when the last ember comes home.
+// from sealed grey to radiant when the last ember comes home. Thorn traps
+// bristle rose-tipped, brass keys glint, locked hedge-gates bar their
+// passages with iron, and hedge wardens walk their rounds inside a pale
+// ring of attention that flares red when they have your scent.
 
 import { key } from './maze.js';
 import { Rng } from './rng.js';
@@ -82,13 +86,18 @@ export function drawMaze(ctx, maze, spec, layout, view) {
 
   drawHintPath(ctx, layout, view);
   drawWells(ctx, maze, layout, view);
+  drawTraps(ctx, maze, layout, view);
   drawChalk(ctx, layout, view);
   drawGate(ctx, maze, layout, view);
   drawEmbers(ctx, maze, layout, view);
+  drawKeys(ctx, maze, layout, view);
   drawWalls(ctx, maze, spec, layout, view);
+  drawLocks(ctx, maze, layout, view);
   drawStartMarker(ctx, maze, layout, view);
   drawLight(ctx, layout, view);
+  drawWardens(ctx, layout, view);
   drawBearer(ctx, layout, view);
+  drawFog(ctx, maze, layout, view);
 }
 
 /** Hedge walls: thick blocks with a moonlit top edge, brighter when explored. */
@@ -412,4 +421,254 @@ function drawFireflies(ctx, maze, layout, t) {
     ctx.fill();
   }
   ctx.globalAlpha = 1;
+}
+
+/** Thorn traps: a bramble knot with rose tips, dimmer until explored. */
+function drawTraps(ctx, maze, layout, view) {
+  const { cell } = layout;
+  for (const trap of maze.trapCells) {
+    const p = cellCenter(layout, trap.x, trap.y);
+    const seen = view.explored.has(key(trap.x, trap.y));
+    const rng = new Rng(`trap:${maze.seed}:${trap.x}:${trap.y}`);
+    ctx.strokeStyle = seen ? 'rgba(94,58,74,0.95)' : 'rgba(70,48,66,0.8)';
+    ctx.lineWidth = Math.max(1.6, cell * 0.06);
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 7; i++) {
+      const a = rng.next() * Math.PI * 2;
+      const r0 = cell * (0.08 + rng.next() * 0.1);
+      const r1 = cell * (0.3 + rng.next() * 0.14);
+      const bend = (rng.next() - 0.5) * 0.9;
+      ctx.beginPath();
+      ctx.moveTo(p.x + Math.cos(a) * r0, p.y + Math.sin(a) * r0);
+      ctx.quadraticCurveTo(
+        p.x + Math.cos(a + bend) * r1 * 0.7, p.y + Math.sin(a + bend) * r1 * 0.7,
+        p.x + Math.cos(a + bend * 1.6) * r1, p.y + Math.sin(a + bend * 1.6) * r1);
+      ctx.stroke();
+      if (seen) {
+        ctx.fillStyle = 'rgba(255,120,110,0.9)';
+        ctx.beginPath();
+        ctx.arc(p.x + Math.cos(a + bend * 1.6) * r1,
+          p.y + Math.sin(a + bend * 1.6) * r1, Math.max(1.4, cell * 0.045), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+}
+
+/** Brass keys: a glinting ring-and-teeth, bobbing over its cell. */
+function drawKeys(ctx, maze, layout, view) {
+  const { cell } = layout;
+  maze.keyCells.forEach((k, i) => {
+    if (k.taken) return;
+    const p = cellCenter(layout, k.x, k.y);
+    const bob = Math.sin(view.time * 2.6 + i * 2.1) * cell * 0.05;
+    const halo = ctx.createRadialGradient(p.x, p.y + bob, 0, p.x, p.y + bob, cell * 0.7);
+    halo.addColorStop(0, 'rgba(255,214,110,0.45)');
+    halo.addColorStop(1, 'rgba(255,214,110,0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y + bob, cell * 0.7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffd66e';
+    ctx.lineWidth = Math.max(2, cell * 0.09);
+    ctx.lineCap = 'round';
+    // Bow (the ring you hold).
+    ctx.beginPath();
+    ctx.arc(p.x - cell * 0.14, p.y + bob - cell * 0.1, cell * 0.15, 0, Math.PI * 2);
+    ctx.stroke();
+    // Shaft and two teeth.
+    ctx.beginPath();
+    ctx.moveTo(p.x - cell * 0.03, p.y + bob + cell * 0.01);
+    ctx.lineTo(p.x + cell * 0.3, p.y + bob + cell * 0.24);
+    ctx.moveTo(p.x + cell * 0.18, p.y + bob + cell * 0.16);
+    ctx.lineTo(p.x + cell * 0.18, p.y + bob + cell * 0.32);
+    ctx.moveTo(p.x + cell * 0.3, p.y + bob + cell * 0.24);
+    ctx.lineTo(p.x + cell * 0.3, p.y + bob + cell * 0.38);
+    ctx.stroke();
+    ctx.fillStyle = '#fff6d8';
+    ctx.beginPath();
+    ctx.arc(p.x - cell * 0.14, p.y + bob - cell * 0.1, Math.max(1.4, cell * 0.045), 0, Math.PI * 2);
+    ctx.fill();
+  });
+}
+
+/**
+ * Locked hedge-gates: iron bars across the passage with a padlock heart.
+ * Open gates leave only their frame posts and a fallen bar.
+ */
+function drawLocks(ctx, maze, layout, view) {
+  const { cell } = layout;
+  for (const lock of maze.locks) {
+    const pa = cellCenter(layout, lock.a.x, lock.a.y);
+    const pb = cellCenter(layout, lock.b.x, lock.b.y);
+    const mx = (pa.x + pb.x) / 2;
+    const my = (pa.y + pb.y) / 2;
+    const vertical = lock.a.x === lock.b.x; // passage runs north-south
+    const half = cell * 0.46;
+    // Frame posts.
+    ctx.fillStyle = '#4a3a28';
+    for (const s of [-1, 1]) {
+      const px = vertical ? mx + s * half : mx;
+      const py = vertical ? my : my + s * half;
+      ctx.beginPath();
+      ctx.arc(px, py, Math.max(2.4, cell * 0.09), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (lock.open) {
+      // Fallen bars, swung aside.
+      ctx.strokeStyle = 'rgba(150,160,195,0.55)';
+      ctx.lineWidth = Math.max(2, cell * 0.07);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      if (vertical) {
+        ctx.moveTo(mx - half, my);
+        ctx.lineTo(mx - half - cell * 0.1, my + cell * 0.42);
+      } else {
+        ctx.moveTo(mx, my - half);
+        ctx.lineTo(mx + cell * 0.42, my - half - cell * 0.1);
+      }
+      ctx.stroke();
+      continue;
+    }
+    // Iron bars across the passage.
+    ctx.strokeStyle = '#c7cede';
+    ctx.lineWidth = Math.max(2.2, cell * 0.08);
+    ctx.lineCap = 'round';
+    for (const off of [-0.3, -0.1, 0.1, 0.3]) {
+      ctx.beginPath();
+      if (vertical) {
+        ctx.moveTo(mx + off * cell, my - cell * 0.16);
+        ctx.lineTo(mx + off * cell, my + cell * 0.16);
+      } else {
+        ctx.moveTo(mx - cell * 0.16, my + off * cell);
+        ctx.lineTo(mx + cell * 0.16, my + off * cell);
+      }
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    if (vertical) {
+      ctx.moveTo(mx - half, my);
+      ctx.lineTo(mx + half, my);
+    } else {
+      ctx.moveTo(mx, my - half);
+      ctx.lineTo(mx, my + half);
+    }
+    ctx.stroke();
+    // Padlock heart, gently breathing so the eye finds it.
+    const pulse = 1 + Math.sin(view.time * 2.4) * 0.07;
+    const r = cell * 0.17 * pulse;
+    ctx.fillStyle = '#f2b544';
+    ctx.strokeStyle = '#7a5510';
+    ctx.lineWidth = Math.max(1.4, cell * 0.045);
+    ctx.beginPath();
+    ctx.roundRect(mx - r, my - r * 0.55, r * 2, r * 1.55, r * 0.35);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(mx, my - r * 0.55, r * 0.62, Math.PI, 0);
+    ctx.stroke();
+    ctx.fillStyle = '#3a2a08';
+    ctx.beginPath();
+    ctx.arc(mx, my + r * 0.25, r * 0.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+/**
+ * Hedge wardens on their rounds: tall hooded sentries with a cold eye,
+ * inside a ring of attention. The ring is pale while they merely patrol
+ * and flares rose when the bearer is close enough to scent.
+ */
+function drawWardens(ctx, layout, view) {
+  const { cell } = layout;
+  for (const w of view.wardensPx ?? []) {
+    const { x, y } = w;
+    // Attention ring: the catch radius, honest on screen.
+    const ringR = cell * 1.55;
+    const flare = w.alert ? 0.5 + 0.3 * Math.sin(view.time * 9) : 0.16;
+    ctx.strokeStyle = w.alert
+      ? `rgba(255,110,95,${flare})` : `rgba(190,200,235,${flare})`;
+    ctx.lineWidth = Math.max(1.6, cell * 0.05);
+    ctx.setLineDash([cell * 0.22, cell * 0.16]);
+    ctx.lineDashOffset = -view.time * 22;
+    ctx.beginPath();
+    ctx.arc(x, y, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const fill = ctx.createRadialGradient(x, y, 0, x, y, ringR);
+    fill.addColorStop(0, w.alert ? 'rgba(255,90,80,0.13)' : 'rgba(150,165,220,0.05)');
+    fill.addColorStop(1, 'rgba(150,165,220,0)');
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.arc(x, y, ringR, 0, Math.PI * 2);
+    ctx.fill();
+    // Shadow and tall cloak.
+    ctx.fillStyle = 'rgba(4,6,16,0.5)';
+    ctx.beginPath();
+    ctx.ellipse(x, y + cell * 0.38, cell * 0.28, cell * 0.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const sway = Math.sin(view.time * 5 + w.phase * 9) * cell * 0.03;
+    ctx.fillStyle = '#232038';
+    ctx.beginPath();
+    ctx.moveTo(x + sway, y - cell * 0.46);
+    ctx.quadraticCurveTo(x + cell * 0.34, y - cell * 0.05, x + cell * 0.27, y + cell * 0.4);
+    ctx.lineTo(x - cell * 0.27, y + cell * 0.4);
+    ctx.quadraticCurveTo(x - cell * 0.34, y - cell * 0.05, x + sway, y - cell * 0.46);
+    ctx.fill();
+    ctx.strokeStyle = w.alert ? 'rgba(255,120,100,0.85)' : 'rgba(150,165,220,0.55)';
+    ctx.lineWidth = Math.max(1.2, cell * 0.04);
+    ctx.stroke();
+    // Hood void and the cold eye.
+    ctx.fillStyle = '#0d0b1c';
+    ctx.beginPath();
+    ctx.arc(x + sway, y - cell * 0.26, cell * 0.17, 0, Math.PI * 2);
+    ctx.fill();
+    const eyeGlow = ctx.createRadialGradient(
+      x + sway, y - cell * 0.26, 0, x + sway, y - cell * 0.26, cell * 0.3);
+    eyeGlow.addColorStop(0, w.alert ? 'rgba(255,90,80,0.8)' : 'rgba(170,220,255,0.55)');
+    eyeGlow.addColorStop(1, 'rgba(170,220,255,0)');
+    ctx.fillStyle = eyeGlow;
+    ctx.beginPath();
+    ctx.arc(x + sway, y - cell * 0.26, cell * 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = w.alert ? '#ff6e5f' : '#bfe6ff';
+    ctx.beginPath();
+    ctx.arc(x + sway, y - cell * 0.26, Math.max(1.8, cell * 0.06), 0, Math.PI * 2);
+    ctx.fill();
+    // A warden's staff, planted as it walks.
+    ctx.strokeStyle = '#5a4a38';
+    ctx.lineWidth = Math.max(2, cell * 0.06);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x + cell * 0.3, y - cell * 0.34);
+    ctx.lineTo(x + cell * 0.36, y + cell * 0.4);
+    ctx.stroke();
+  }
+}
+
+/** Drifting fog wisps and a soft vignette — mood over the whole frame. */
+function drawFog(ctx, maze, layout, view) {
+  const rng = new Rng(`fog:${maze.seed}`);
+  for (let i = 0; i < 9; i++) {
+    const bx = layout.x + rng.next() * layout.width;
+    const by = layout.y + rng.next() * layout.height;
+    const phase = rng.next() * Math.PI * 2;
+    const x = bx + Math.sin(view.time * 0.11 + phase) * layout.width * 0.06;
+    const y = by + Math.cos(view.time * 0.09 + phase * 1.7) * 14;
+    const r = layout.cell * (2.6 + rng.next() * 2.4);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, 'rgba(170,185,235,0.07)');
+    g.addColorStop(1, 'rgba(170,185,235,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r, r * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const v = ctx.createRadialGradient(
+    layout.x + layout.width / 2, layout.y + layout.height / 2, layout.width * 0.42,
+    layout.x + layout.width / 2, layout.y + layout.height / 2, layout.width * 0.86);
+  v.addColorStop(0, 'rgba(4,6,16,0)');
+  v.addColorStop(1, 'rgba(4,6,16,0.34)');
+  ctx.fillStyle = v;
+  ctx.fillRect(0, 0, view.width, view.height);
 }
